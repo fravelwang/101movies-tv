@@ -47,10 +47,10 @@ fi
 "$BT/apksigner" sign \
   --ks "$KS" --ks-key-alias movies101 \
   --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
-  --out "$DIST/101Movies-1.0.1-tv.apk" \
+  --out "$DIST/101Movies-1.0.2-tv.apk" \
   "$OUT/app-aligned.apk"
 
-"$BT/apksigner" verify --print-certs "$DIST/101Movies-1.0.1-tv.apk" | head -3
-ls -l "$DIST/101Movies-1.0.1-tv.apk"
-sha256sum "$DIST/101Movies-1.0.1-tv.apk"
+"$BT/apksigner" verify --print-certs "$DIST/101Movies-1.0.2-tv.apk" | head -3
+ls -l "$DIST/101Movies-1.0.2-tv.apk"
+sha256sum "$DIST/101Movies-1.0.2-tv.apk"
 echo BUILD_OK

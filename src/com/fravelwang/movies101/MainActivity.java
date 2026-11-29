@@ -35,6 +35,8 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customCallback;
     private TextView osd;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** JS 观测到的状态：当前是不是「大画面正在播放，且没有弹层/按钮抢焦点」。 */
+    private volatile boolean playerKeys;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -65,6 +67,7 @@ public class MainActivity extends Activity {
         web.setHorizontalScrollBarEnabled(false);
         CookieManager.getInstance().setAcceptCookie(true);
 
+        web.addJavascriptInterface(new ShellBridge(), "TVShell");
         web.setWebViewClient(
                 new WebViewClient() {
                     @Override
@@ -76,6 +79,8 @@ public class MainActivity extends Activity {
                     @Override
                     public void onPageFinished(WebView view, String url) {
                         hideError();
+                        view.requestFocus();
+                        view.evaluateJavascript(HOOK_JS, null);
                     }
 
                     @Override
@@ -152,8 +157,8 @@ public class MainActivity extends Activity {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN && web != null && isPlayerPage()) {
-            android.util.Log.i("101Movies", "player key=" + event.getKeyCode() + " url=" + web.getUrl());
+        if (event.getAction() == KeyEvent.ACTION_DOWN && web != null && playerKeys) {
+            android.util.Log.i("101Movies", "player key=" + event.getKeyCode());
             switch (event.getKeyCode()) {
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
@@ -175,6 +180,50 @@ public class MainActivity extends Activity {
         }
         return super.dispatchKeyEvent(event);
     }
+
+    /** 页面把「现在该不该由壳接管播放键」推给原生，避免在弹层/按钮上抢键。 */
+    private final class ShellBridge {
+        @android.webkit.JavascriptInterface
+        public void setPlayerKeys(String on) {
+            playerKeys = "1".equals(on);
+        }
+    }
+
+    private static final String HOOK_JS =
+            "(function(){if(window.__tvShellHooked)return;window.__tvShellHooked=true;"
+                    + "function bigVideo(){var vs=document.querySelectorAll('video'),best=null,bestA=0;"
+                    + "for(var i=0;i<vs.length;i++){var v=vs[i],r=v.getBoundingClientRect();"
+                    + "if(r.width<400||r.height<200)continue;"
+                    + "if(getComputedStyle(v).display==='none'||getComputedStyle(v).visibility==='hidden')continue;"
+                    + "var a=r.width*r.height;if(a>bestA){bestA=a;best=v;}}"
+                    + "return best;}"
+                    + "function overlayOpen(){var els=document.querySelectorAll('.episodes-popover,.modal-backdrop');"
+                    + "for(var i=0;i<els.length;i++){var e=els[i];if(e.offsetParent!==null)return true;}return false;}"
+                    + "function interactive(el){if(!el)return false;var t=(el.tagName||'').toLowerCase();"
+                    + "if(t==='input'||t==='textarea'||t==='select'||el.isContentEditable)return true;"
+                    + "return !!(el.closest&&el.closest('button,a,.player-bottom-bar,.episodes-popover,.back-btn,.modal-backdrop'));}"
+                    + "function update(){try{var ok=!!bigVideo()&&!overlayOpen()&&!interactive(document.activeElement);"
+                    + "if(window.TVShell)TVShell.setPlayerKeys(ok?'1':'0');}catch(e){}}"
+                    + "function popKeys(e){var pop=document.querySelector('.episodes-popover');"
+                    + "if(!pop||pop.offsetParent===null)return;"
+                    + "var btns=Array.prototype.slice.call(pop.querySelectorAll('.episode-btn'));"
+                    + "if(!btns.length)return;var i=btns.indexOf(document.activeElement);"
+                    + "if(e.key==='ArrowRight'||e.key==='ArrowLeft'||e.key==='ArrowUp'||e.key==='ArrowDown'){"
+                    + "e.preventDefault();e.stopPropagation();"
+                    + "if(i<0){btns[0].focus();btns[0].scrollIntoView({block:'nearest'});return;}"
+                    + "var cols=1,top=btns[0].offsetTop;"
+                    + "for(var k=1;k<btns.length;k++){if(btns[k].offsetTop===top)cols++;else break;}"
+                    + "var n=i;"
+                    + "if(e.key==='ArrowRight')n=Math.min(btns.length-1,i+1);"
+                    + "else if(e.key==='ArrowLeft')n=Math.max(0,i-1);"
+                    + "else if(e.key==='ArrowDown')n=Math.min(btns.length-1,i+cols);"
+                    + "else n=Math.max(0,i-cols);"
+                    + "btns[n].focus();btns[n].scrollIntoView({block:'nearest'});return;}"
+                    + "if(e.key==='Enter'||e.key===' '){if(i>=0){e.preventDefault();e.stopPropagation();btns[i].click();}}}"
+                    + "document.addEventListener('keydown',popKeys,true);"
+                    + "setInterval(update,400);"
+                    + "['focusin','focusout','click'].forEach(function(n){document.addEventListener(n,update,true);});"
+                    + "update();})()";
 
     private boolean isPlayerPage() {
         String url = web == null ? null : web.getUrl();
@@ -304,6 +353,7 @@ public class MainActivity extends Activity {
         if (web != null) {
             web.onResume();
             web.resumeTimers();
+            web.requestFocus();
         }
         hideSystemUi();
     }

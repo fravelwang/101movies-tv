@@ -33,6 +33,8 @@ public class MainActivity extends Activity {
     private TextView error;
     private View customView;
     private WebChromeClient.CustomViewCallback customCallback;
+    private TextView osd;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle state) {
@@ -93,7 +95,9 @@ public class MainActivity extends Activity {
                         }
                         customView = view;
                         customCallback = callback;
+                        android.util.Log.i("101Movies", "custom view shown");
                         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+                        if (osd != null) osd.bringToFront();
                         web.setVisibility(View.GONE);
                     }
 
@@ -119,10 +123,103 @@ public class MainActivity extends Activity {
         error.setVisibility(View.GONE);
         root.addView(error, new FrameLayout.LayoutParams(-1, -1));
 
+        osd = new TextView(this);
+        osd.setTextColor(Color.WHITE);
+        osd.setTextSize(30);
+        osd.setGravity(android.view.Gravity.CENTER);
+        osd.setBackgroundColor(0x99000000);
+        int padX = (int) (36 * getResources().getDisplayMetrics().density);
+        int padY = (int) (16 * getResources().getDisplayMetrics().density);
+        osd.setPadding(padX, padY, padX, padY);
+        osd.setVisibility(View.GONE);
+        FrameLayout.LayoutParams osdLp =
+                new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        osdLp.topMargin = (int) (36 * getResources().getDisplayMetrics().density);
+        root.addView(osd, osdLp);
+
         setContentView(root);
         if (state != null) web.restoreState(state);
         else web.loadUrl(START_URL);
         hideSystemUi();
+    }
+
+    /**
+     * 播放页的方向键由壳直接转成 video 操作并给 OSD 反馈。
+     *
+     * <p>站点自己的播放器快捷键有两道门槛：焦点在按钮/底部栏上时忽略左右键；OK/Enter 没绑播放。
+     * 电视上从选集按钮点进播放页，焦点正好停在按钮上，所以看起来“遥控器没反应”。这里在播放路由里
+     * 先吃掉这几个键，直接操作 &lt;video&gt;，再用屏幕上的提示条回显动作。
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && web != null && isPlayerPage()) {
+            android.util.Log.i("101Movies", "player key=" + event.getKeyCode() + " url=" + web.getUrl());
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    togglePlay();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    seekBy(10);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    seekBy(-10);
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean isPlayerPage() {
+        String url = web == null ? null : web.getUrl();
+        return url != null && url.contains("/player/");
+    }
+
+    /** 当前可见面积最大的 video；站点播放页只有一个主画面。 */
+    private static final String VIDEO_PICK =
+            "var vs=document.querySelectorAll('video'),v=null;"
+                    + "for(var i=0;i<vs.length;i++){var r=vs[i].getBoundingClientRect();"
+                    + "if(r.width>200&&r.height>100){v=vs[i];break;}}"
+                    + "if(!v&&vs.length)v=vs[0];";
+
+    private void togglePlay() {
+        if (web == null) return;
+        web.evaluateJavascript(
+                "(function(){" + VIDEO_PICK
+                        + "if(!v)return 'novideo';if(v.paused){v.play();return 'play';}else{v.pause();return 'pause';}})()",
+                value -> android.util.Log.i("101Movies", "toggle -> " + value));
+        showOsd("播放 / 暂停");
+    }
+
+    private void seekBy(int seconds) {
+        if (web == null) return;
+        web.evaluateJavascript(
+                "(function(){" + VIDEO_PICK
+                        + "if(!v)return 'novideo';var d=isFinite(v.duration)?v.duration:(v.currentTime+"
+                        + seconds
+                        + ");v.currentTime=Math.max(0,Math.min(d,v.currentTime+"
+                        + seconds
+                        + "));return 't='+v.currentTime.toFixed(1)+' d='+(isFinite(v.duration)?v.duration.toFixed(1):'-');})()",
+                value -> android.util.Log.i("101Movies", "seek -> " + value));
+        showOsd(seconds > 0 ? ("快进 " + seconds + " 秒") : ("快退 " + (-seconds) + " 秒"));
+    }
+
+    private void showOsd(String text) {
+        if (osd == null) return;
+        osd.setText(text);
+        osd.setVisibility(View.VISIBLE);
+        ui.removeCallbacksAndMessages(null);
+        ui.postDelayed(
+                () -> {
+                    if (osd != null) osd.setVisibility(View.GONE);
+                },
+                1600);
     }
 
     @Override
@@ -149,9 +246,11 @@ public class MainActivity extends Activity {
 
     private void hideCustom() {
         if (customView == null) return;
+        android.util.Log.i("101Movies", "custom view hidden");
         root.removeView(customView);
         customView = null;
         web.setVisibility(View.VISIBLE);
+        if (osd != null) osd.bringToFront();
         if (customCallback != null) {
             customCallback.onCustomViewHidden();
             customCallback = null;
